@@ -88,6 +88,15 @@ describe("Symbol.for manager registry across activations", () => {
     // Spawn a background agent through the ROOT so its record is findable.
     const id = await spawnBackground(root.tools);
     expect(rootEntry.getRecord(id)).toBeDefined();
+    expect(root.pi.events.emit).toHaveBeenCalledWith(
+      "subagents:context-captured",
+      {
+        version: 1,
+        id,
+        inheritContext: false,
+        sourceSessionId: "s1",
+      },
+    );
 
     // A child agent session re-activates the extension in-process.
     const child = makePi();

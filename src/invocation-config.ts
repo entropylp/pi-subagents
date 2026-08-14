@@ -1,3 +1,4 @@
+import { assertNoObsoleteIsolated } from "./obsolete-options.js";
 import type { AgentConfig, IsolationMode, JoinMode, ThinkingLevel } from "./types.js";
 
 interface AgentInvocationParams {
@@ -6,7 +7,6 @@ interface AgentInvocationParams {
   max_turns?: number;
   run_in_background?: boolean;
   inherit_context?: boolean;
-  isolated?: boolean;
   isolation?: IsolationMode;
 }
 
@@ -20,9 +20,9 @@ export function resolveAgentInvocationConfig(
   maxTurns?: number;
   inheritContext: boolean;
   runInBackground: boolean;
-  isolated: boolean;
   isolation?: IsolationMode;
 } {
+  assertNoObsoleteIsolated(params, "Agent invocation");
   return {
     modelInput: agentConfig?.model ?? params.model,
     modelFromParams: agentConfig?.model == null && params.model != null,
@@ -30,7 +30,6 @@ export function resolveAgentInvocationConfig(
     maxTurns: agentConfig?.maxTurns ?? params.max_turns,
     inheritContext: agentConfig?.inheritContext ?? params.inherit_context ?? false,
     runInBackground: agentConfig?.runInBackground ?? params.run_in_background ?? false,
-    isolated: agentConfig?.isolated ?? params.isolated ?? false,
     isolation: agentConfig?.isolation ?? params.isolation,
   };
 }

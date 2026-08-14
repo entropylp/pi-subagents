@@ -72,6 +72,32 @@ describe("Agent startup failures fail the tool call (#179)", () => {
     rmSync(cwd, { recursive: true, force: true });
   });
 
+  it.each([true, false])(
+    "omits and rejects obsolete isolated: %s before launching",
+    async (isolated) => {
+      const tools = boot();
+      const agent = tools.get("Agent");
+      expect((agent.parameters as any).properties).not.toHaveProperty(
+        "isolated",
+      );
+
+      await expect(
+        agent.execute(
+          "tc-obsolete",
+          {
+            prompt: "do it",
+            description: "obsolete option",
+            subagent_type: "general-purpose",
+            isolated,
+          },
+          undefined,
+          undefined,
+          ctx(),
+        ),
+      ).rejects.toThrow(/`isolated` option has been removed/);
+    },
+  );
+
   for (const background of [false, true]) {
     it(`rejects instead of returning the diagnostic (run_in_background: ${background})`, async () => {
       const tools = boot();

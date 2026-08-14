@@ -84,7 +84,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "append",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const parentPrompt = "You are a parent coding agent with special powers.";
     const prompt = buildAgentPrompt(config, "/workspace", env, parentPrompt);
@@ -107,7 +106,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "append",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const prompt = buildAgentPrompt(config, "/workspace", env);
     expect(prompt).toContain("/workspace");
@@ -126,7 +124,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "append",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const parentPrompt = "You are a parent coding agent.";
     const prompt = buildAgentPrompt(config, "/workspace", env, parentPrompt);
@@ -147,7 +144,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "replace",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const prompt = buildAgentPrompt(config, "/workspace", env);
     expect(prompt).toContain("You are a specialized agent.");
@@ -166,7 +162,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "replace",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const prompt = buildAgentPrompt(config, "/workspace", env, "SECRET parent prompt content");
     expect(prompt).toContain("You are a standalone agent.");
@@ -193,7 +188,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "append",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const prompt = buildAgentPrompt(config, "/workspace", env);
     expect(prompt).toContain("<sub_agent_context>");
@@ -214,7 +208,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "replace",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const extras = { memoryBlock: "# Agent Memory\nYou have persistent memory at /tmp/mem/" };
     const prompt = buildAgentPrompt(config, "/workspace", env, undefined, extras);
@@ -234,7 +227,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "append",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const extras = { memoryBlock: "# Agent Memory\nPersistent memory here." };
     const prompt = buildAgentPrompt(config, "/workspace", env, "Parent prompt.", extras);
@@ -254,7 +246,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "replace",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const extras = {
       skillBlocks: [
@@ -280,7 +271,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "replace",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const extras = {
       memoryBlock: "# Memory\nRemember this.",
@@ -302,7 +292,6 @@ describe("buildAgentPrompt", () => {
       promptMode: "replace",
       inheritContext: false,
       runInBackground: false,
-      isolated: false,
     };
     const prompt = buildAgentPrompt(config, "/workspace", env);
     expect(prompt).not.toContain("Agent Memory");
@@ -321,7 +310,6 @@ describe("buildAgentPrompt", () => {
         promptMode: "replace",
         inheritContext: false,
         runInBackground: false,
-        isolated: false,
       };
       const prompt = buildAgentPrompt(config, "/workspace", env);
       expect(prompt).toMatch(/^<active_agent name="my-agent"\/>/);
@@ -338,7 +326,6 @@ describe("buildAgentPrompt", () => {
         promptMode: "append",
         inheritContext: false,
         runInBackground: false,
-        isolated: false,
       };
       const prompt = buildAgentPrompt(config, "/workspace", env, "Parent prompt.");
       // Parent prompt must form the verbatim, cacheable byte prefix.
@@ -361,7 +348,6 @@ describe("buildAgentPrompt", () => {
         promptMode: "replace",
         inheritContext: false,
         runInBackground: false,
-        isolated: false,
       };
       const prompt = buildAgentPrompt(config, "/workspace", env);
       expect(prompt).toContain('<active_agent name="Some Agent With Spaces"/>');
@@ -379,7 +365,6 @@ describe("buildAgentPrompt", () => {
           promptMode,
           inheritContext: false,
           runInBackground: false,
-          isolated: false,
         };
         const prompt = buildAgentPrompt(config, "/workspace", env, "Parent.");
         const tagIndex = prompt.indexOf('<active_agent name="test-agent"/>');
@@ -403,7 +388,6 @@ describe("buildAgentPrompt", () => {
         promptMode,
         inheritContext: false,
         runInBackground: false,
-        isolated: false,
       };
     }
 

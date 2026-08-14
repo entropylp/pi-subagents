@@ -116,6 +116,62 @@ describe("ScheduleStore", () => {
     expect(data.jobs[0].id).toBe("fresh");
   });
 
+  it.each([true, false])(
+    "rejects persisted isolated: %s jobs without disabling or deleting valid siblings",
+    (isolated) => {
+      const file = join(tmp, "s.json");
+      const valid = makeJob({ id: "valid", name: "valid" });
+      writeFileSync(
+        file,
+        JSON.stringify({
+          version: 1,
+          jobs: [valid, { ...makeJob({ id: "stale", name: "stale" }), isolated }],
+        }),
+      );
+
+      const store = new ScheduleStore(file);
+      expect(store.list()).toEqual([valid]);
+      expect(store.listRejected()).toEqual([
+        {
+          id: "stale",
+          error: expect.stringContaining("`isolated` option has been removed"),
+        },
+      ]);
+      expect(store.hasName("stale")).toBe(true);
+
+      store.add(makeJob({ id: "added", name: "added" }));
+      expect(JSON.parse(readFileSync(file, "utf-8")).jobs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "valid" }),
+          expect.objectContaining({ id: "added" }),
+          expect.objectContaining({ id: "stale", isolated }),
+        ]),
+      );
+
+      expect(store.remove("stale")).toBe(true);
+      expect(store.listRejected()).toEqual([]);
+      expect(JSON.parse(readFileSync(file, "utf-8")).jobs).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: "stale" })]),
+      );
+    },
+  );
+
+  it.each([true, false])(
+    "rejects obsolete isolated: %s on add and update",
+    (isolated) => {
+      const store = new ScheduleStore(join(tmp, "s.json"));
+      expect(() =>
+        store.add({ ...makeJob(), isolated } as never),
+      ).toThrow(/`isolated` option has been removed/);
+
+      const job = makeJob({ id: "existing" });
+      store.add(job);
+      expect(() =>
+        store.update(job.id, { isolated } as never),
+      ).toThrow(/`isolated` option has been removed/);
+    },
+  );
+
   it("recovers from a stale lock left by a dead process", () => {
     const file = join(tmp, "s.json");
     const lockFile = file + ".lock";

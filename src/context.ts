@@ -17,8 +17,9 @@ export function extractText(content: unknown[]): string {
  * Used when inherit_context is true to give the subagent visibility
  * into what has been discussed/done so far.
  */
-export function buildParentContext(ctx: ExtensionContext): string {
-  const entries = ctx.sessionManager.getBranch();
+function formatParentContext(
+  entries: ReturnType<ExtensionContext["sessionManager"]["getBranch"]>,
+): string {
   if (!entries || entries.length === 0) return "";
 
   const parts: string[] = [];
@@ -55,4 +56,32 @@ ${parts.join("\n\n")}
 ---
 # Your Task (below)
 `;
+}
+
+export function buildParentContext(ctx: ExtensionContext): string {
+  return formatParentContext(ctx.sessionManager.getBranch());
+}
+
+export interface ParentContextCapture {
+  sourceSessionId: string;
+  promptPrefix: string;
+}
+
+/** Capture the source session and optional parent conversation without yielding. */
+export function captureParentContext(
+  ctx: ExtensionContext,
+  inheritContext: boolean,
+): ParentContextCapture {
+  const sessionManager = ctx.sessionManager;
+  const sourceSessionId = sessionManager.getSessionId();
+  if (typeof sourceSessionId !== "string" || sourceSessionId.length === 0) {
+    throw new Error("Cannot capture subagent context without a source session ID");
+  }
+
+  return {
+    sourceSessionId,
+    promptPrefix: inheritContext
+      ? formatParentContext(sessionManager.getBranch())
+      : "",
+  };
 }

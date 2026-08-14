@@ -90,7 +90,6 @@ describe("tool veto reachability against real pi-mono", () => {
             promptMode: "replace",
             inheritContext: false,
             runInBackground: false,
-            isolated: false,
           } as AgentConfig,
         ],
       ]),
