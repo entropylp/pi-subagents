@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-08-14
+
+### Added
+- **Atomic parent-context capture for fresh subagent launches.** `AgentManager.spawn()` now captures the source session ID and optional inherited parent branch before queueing or asynchronous session setup, passes that frozen prompt prefix to the child, and emits one synchronous `subagents:context-captured` event carrying `{ version: 1, id, inheritContext, sourceSessionId }`. Top-level, nested, and RPC launches use their execute-time parent context. Scheduled fires explicitly start without inherited context. Queued runs no longer read a later parent branch when they eventually start. If a synchronous listener stops the new record during capture, `spawn()` preserves that terminal state and does not start the child.
+
+### Removed
+- **BREAKING: removed the obsolete `isolated` boolean option.** The Agent schema, custom-agent frontmatter, nested calls, schedules, RPC options, persistence, UI metadata, and internal runner no longer support it. Every raw ingress rejects both `isolated: true` and `isolated: false` instead of silently changing tool access. Configure `extensions`, `skills`, and `tools` explicitly; `isolation: "worktree"` remains available as a separate filesystem feature. Cross-extension RPC protocol version is now 3 and requires an optional `inheritContext` value to be a JSON boolean. A persisted job that still declares `isolated` is rejected individually and reported while valid sibling schedules continue to start; the scheduler preserves the rejected record until it is explicitly removed.
+
 ## [0.15.1] - 2026-08-13
 
 ### Added

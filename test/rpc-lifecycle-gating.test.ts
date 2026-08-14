@@ -144,6 +144,39 @@ describe("issue #142: RPC handlers + subagents:ready are gated on session_start"
     expect(reply, "spawn emitted a reply").toBeTruthy();
     expect(reply![1].success, `spawn succeeded, got: ${JSON.stringify(reply![1])}`).toBe(true);
     expect(reply![1].data.id).toBeTruthy();
+    expect(pi.events.emit).toHaveBeenCalledWith(
+      "subagents:context-captured",
+      {
+        version: 1,
+        id: reply![1].data.id,
+        inheritContext: false,
+        sourceSessionId: "s1",
+      },
+    );
+  });
+
+  it("rejects RPC launches during a session-switch gap", async () => {
+    const { pi, lifecycle, busHandlers } = makePi();
+    subagentsExtension(pi);
+    await lifecycle.get("session_start")({}, ctx());
+    await lifecycle.get("session_before_switch")?.();
+
+    const requestId = "req-switch-gap";
+    await busHandlers.get("subagents:rpc:spawn")!({
+      requestId,
+      type: "general-purpose",
+      prompt: "go",
+      options: { description: "must not launch" },
+    });
+
+    expect(pi.events.emit).toHaveBeenCalledWith(
+      `subagents:rpc:spawn:reply:${requestId}`,
+      { success: false, error: "No active session" },
+    );
+    expect(pi.events.emit).not.toHaveBeenCalledWith(
+      "subagents:context-captured",
+      expect.anything(),
+    );
   });
 
   it("is idempotent — a second session_start does not re-advertise or double-register", async () => {

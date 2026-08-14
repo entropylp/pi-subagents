@@ -16,8 +16,16 @@ vi.mock("../src/worktree.js", () => ({
 
 import { resumeAgent, runAgent } from "../src/agent-runner.js";
 
-const mockPi = {} as any;
-const mockCtx = { cwd: "/tmp" } as any;
+const mockPi = {
+  events: { emit: vi.fn() },
+} as any;
+const mockCtx = {
+  cwd: "/tmp",
+  sessionManager: {
+    getSessionId: () => "parent-session",
+    getBranch: () => [],
+  },
+} as any;
 
 const mockSession = () => ({ dispose: vi.fn() } as any);
 
@@ -28,6 +36,134 @@ const resolvedRun = () =>
     aborted: false,
     steered: false,
   });
+
+describe("AgentManager — atomic parent context capture", () => {
+  let manager: AgentManager;
+
+  afterEach(() => manager?.dispose());
+
+  it.each([true, false])(
+    "rejects obsolete isolated: %s options before capture",
+    (isolated) => {
+      manager = new AgentManager();
+      vi.mocked(mockPi.events.emit).mockClear();
+
+      expect(() =>
+        manager.spawn(mockPi, mockCtx, "X", "obsolete", {
+          description: "obsolete",
+          isolated,
+        } as never),
+      ).toThrow(/`isolated` option has been removed/);
+      expect(manager.listAgents()).toEqual([]);
+      expect(mockPi.events.emit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("honors a synchronous stop requested from the context-captured event", () => {
+    manager = new AgentManager();
+    vi.mocked(runAgent).mockClear();
+    const pi = {
+      events: {
+        emit: vi.fn((event: string, data: { id: string }) => {
+          if (event === "subagents:context-captured") {
+            expect(manager.abort(data.id)).toBe(true);
+          }
+        }),
+      },
+    } as any;
+
+    const id = manager.spawn(pi, mockCtx, "X", "stop during capture", {
+      description: "stopped",
+      isBackground: true,
+    });
+
+    expect(manager.getRecord(id)?.status).toBe("stopped");
+    expect(runAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "false", 1])(
+    "rejects non-boolean inheritContext value %j before capture",
+    (inheritContext) => {
+      manager = new AgentManager();
+      vi.mocked(mockPi.events.emit).mockClear();
+
+      expect(() =>
+        manager.spawn(mockPi, mockCtx, "X", "invalid inheritance", {
+          description: "invalid",
+          inheritContext,
+        } as never),
+      ).toThrow(/inheritContext must be a boolean/);
+      expect(manager.listAgents()).toEqual([]);
+      expect(mockPi.events.emit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("emits one synchronous handoff and freezes queued conversation context", async () => {
+    let finishBlocker!: (value: any) => void;
+    vi.mocked(runAgent)
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { finishBlocker = resolve; }),
+      )
+      .mockResolvedValueOnce({
+        responseText: "child",
+        session: mockSession(),
+        aborted: false,
+        steered: false,
+      });
+    vi.mocked(mockPi.events.emit).mockClear();
+
+    const branch = [
+      {
+        type: "message",
+        message: { role: "user", content: "context before queueing" },
+      },
+    ];
+    const ctx = {
+      ...mockCtx,
+      sessionManager: {
+        getSessionId: () => "atomic-parent",
+        getBranch: () => branch,
+      },
+    } as any;
+    manager = new AgentManager(undefined, 1);
+    const blockerId = manager.spawn(mockPi, ctx, "X", "block", {
+      description: "blocker",
+      isBackground: true,
+    });
+    const queuedId = manager.spawn(mockPi, ctx, "Y", "queued", {
+      description: "queued",
+      isBackground: true,
+      inheritContext: true,
+    });
+
+    expect(mockPi.events.emit).toHaveBeenCalledWith(
+      "subagents:context-captured",
+      {
+        version: 1,
+        id: queuedId,
+        inheritContext: true,
+        sourceSessionId: "atomic-parent",
+      },
+    );
+    expect(manager.getRecord(queuedId)?.status).toBe("queued");
+
+    branch[0].message.content = "context after queueing";
+    finishBlocker({
+      responseText: "blocker",
+      session: mockSession(),
+      aborted: false,
+      steered: false,
+    });
+    await manager.getRecord(blockerId)!.promise;
+    await manager.getRecord(queuedId)!.promise;
+
+    const queuedRun = vi.mocked(runAgent).mock.calls.find(
+      ([, type]) => type === "Y",
+    );
+    expect(queuedRun?.[3].parentContext).toContain("context before queueing");
+    expect(queuedRun?.[3].parentContext).not.toContain("context after queueing");
+  });
+});
 
 describe("AgentManager — Bug 1 race condition (resultConsumed vs onComplete)", () => {
   let manager: AgentManager;

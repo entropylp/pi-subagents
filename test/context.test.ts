@@ -8,11 +8,20 @@
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { describe, expect, it } from "vitest";
-import { buildParentContext, extractText } from "../src/context.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  buildParentContext,
+  captureParentContext,
+  extractText,
+} from "../src/context.js";
 
 function makeCtx(entries: unknown[]): ExtensionContext {
-  return { sessionManager: { getBranch: () => entries } } as unknown as ExtensionContext;
+  return {
+    sessionManager: {
+      getSessionId: () => "parent-session",
+      getBranch: () => entries,
+    },
+  } as unknown as ExtensionContext;
 }
 
 function userMsg(content: string | unknown[]) {
@@ -44,6 +53,44 @@ describe("extractText", () => {
 
   it("returns empty string for an empty content array", () => {
     expect(extractText([])).toBe("");
+  });
+});
+
+describe("captureParentContext", () => {
+  it("captures the source ID without reading the branch for a fresh launch", () => {
+    const getBranch = vi.fn(() => [userMsg("must not be read")]);
+    const ctx = {
+      sessionManager: {
+        getSessionId: () => "source-session",
+        getBranch,
+      },
+    } as unknown as ExtensionContext;
+
+    expect(captureParentContext(ctx, false)).toEqual({
+      sourceSessionId: "source-session",
+      promptPrefix: "",
+    });
+    expect(getBranch).not.toHaveBeenCalled();
+  });
+
+  it("captures the conversation and source ID from the same session manager", () => {
+    const ctx = makeCtx([userMsg("captured now")]);
+
+    const capture = captureParentContext(ctx, true);
+
+    expect(capture.sourceSessionId).toBe("parent-session");
+    expect(capture.promptPrefix).toContain("[User]: captured now");
+  });
+
+  it("fails when the parent has no source session ID", () => {
+    const ctx = {
+      sessionManager: {
+        getSessionId: () => "",
+        getBranch: () => [],
+      },
+    } as unknown as ExtensionContext;
+
+    expect(() => captureParentContext(ctx, false)).toThrow(/source session ID/);
   });
 });
 

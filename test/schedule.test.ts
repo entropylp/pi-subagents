@@ -10,7 +10,7 @@
  *   - Concurrency-bypass option flows through to manager.spawn
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -121,6 +121,60 @@ describe("SubagentScheduler — lifecycle", () => {
     expect(scheduler.isActive()).toBe(false);
   });
 
+  it("starts valid jobs while emitting an error for rejected persisted jobs", () => {
+    scheduler.stop();
+    const file = join(tmp, "persisted.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        jobs: [
+          {
+            id: "valid",
+            name: "valid",
+            description: "valid",
+            schedule: "1h",
+            scheduleType: "interval",
+            intervalMs: 3_600_000,
+            subagent_type: "general-purpose",
+            prompt: "valid",
+            enabled: false,
+            createdAt: new Date().toISOString(),
+            runCount: 0,
+          },
+          {
+            id: "obsolete",
+            name: "obsolete",
+            description: "obsolete",
+            schedule: "1h",
+            scheduleType: "interval",
+            intervalMs: 3_600_000,
+            subagent_type: "general-purpose",
+            prompt: "obsolete",
+            enabled: true,
+            createdAt: new Date().toISOString(),
+            runCount: 0,
+            isolated: false,
+          },
+        ],
+      }),
+    );
+    store = new ScheduleStore(file);
+
+    scheduler.start(pi, ctx, manager, store);
+
+    expect(scheduler.isActive()).toBe(true);
+    expect(scheduler.list().map((job) => job.id)).toEqual(["valid"]);
+    expect(pi.events.emit).toHaveBeenCalledWith(
+      "subagents:scheduled",
+      expect.objectContaining({
+        type: "error",
+        jobId: "obsolete",
+        error: expect.stringContaining("`isolated` option has been removed"),
+      }),
+    );
+  });
+
   it("addJob persists, arms, and emits added event", () => {
     const job = scheduler.addJob({
       name: "j1",
@@ -140,6 +194,33 @@ describe("SubagentScheduler — lifecycle", () => {
       name: "j1", description: "y", schedule: "2h", subagent_type: "general-purpose", prompt: "p2",
     })).toThrow(/already exists/);
   });
+
+  it.each([true, false])(
+    "rejects obsolete isolated: %s job creation and updates",
+    (isolated) => {
+      expect(() =>
+        scheduler.addJob({
+          name: "obsolete",
+          description: "obsolete",
+          schedule: "1h",
+          subagent_type: "general-purpose",
+          prompt: "p",
+          isolated,
+        } as never),
+      ).toThrow(/`isolated` option has been removed/);
+
+      const job = scheduler.addJob({
+        name: "valid",
+        description: "valid",
+        schedule: "1h",
+        subagent_type: "general-purpose",
+        prompt: "p",
+      });
+      expect(() =>
+        scheduler.updateJob(job.id, { isolated } as never),
+      ).toThrow(/`isolated` option has been removed/);
+    },
+  );
 
   it("removeJob clears the job and emits removed", () => {
     const job = scheduler.addJob({ name: "j1", description: "x", schedule: "1h", subagent_type: "general-purpose", prompt: "p" });
@@ -323,6 +404,7 @@ describe("SubagentScheduler — fire path", () => {
     const optsArg = manager.spawn.mock.calls[0][4];
     expect(optsArg.bypassQueue).toBe(true);
     expect(optsArg.isBackground).toBe(true);
+    expect(optsArg.inheritContext).toBe(false);
   });
 
   it("disabled jobs do not fire", () => {

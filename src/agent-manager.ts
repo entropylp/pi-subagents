@@ -13,9 +13,11 @@ import { isAbsolute } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
+import { captureParentContext } from "./context.js";
+import { assertNoObsoleteIsolated } from "./obsolete-options.js";
 import type { AgentInvocation, AgentRecord, IsolationMode, SubagentType, ThinkingLevel } from "./types.js";
 import { addUsage } from "./usage.js";
-import { cleanupWorktree, createWorktree, pruneWorktrees, } from "./worktree.js";
+import { cleanupWorktree, createWorktree, pruneWorktrees } from "./worktree.js";
 
 export type OnAgentComplete = (record: AgentRecord) => void;
 export type OnAgentStart = (record: AgentRecord) => void;
@@ -47,6 +49,12 @@ function assertValidSpawnCwd(cwd: unknown): asserts cwd is string | undefined | 
   }
 }
 
+function assertValidInheritContext(value: unknown): asserts value is boolean | undefined {
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new Error("SpawnOptions.inheritContext must be a boolean when provided");
+  }
+}
+
 /**
  * Whether a record occupies one of the `maxConcurrent` background slots.
  * Nested children don't: their parent already holds a slot, so counting (and
@@ -65,6 +73,7 @@ interface SpawnArgs {
   ctx: ExtensionContext;
   type: SubagentType;
   prompt: string;
+  parentContext: string;
   options: SpawnOptions;
 }
 
@@ -72,7 +81,6 @@ interface SpawnOptions {
   description: string;
   model?: Model<any>;
   maxTurns?: number;
-  isolated?: boolean;
   inheritContext?: boolean;
   thinkingLevel?: ThinkingLevel;
   isBackground?: boolean;
@@ -177,8 +185,12 @@ export class AgentManager {
     // Validate before the queue branch — a queued spawn should fail at the
     // call, not minutes later at drain. Throw (not warn): programmatic callers
     // can fix and retry; the RPC layer converts throws into error envelopes.
+    assertNoObsoleteIsolated(options, "AgentManager.spawn options");
     assertValidSpawnCwd(options.cwd);
+    assertValidInheritContext(options.inheritContext);
 
+    const inheritContext = options.inheritContext ?? false;
+    const parentCapture = captureParentContext(ctx, inheritContext);
     const id = randomUUID().slice(0, 17);
     const abortController = new AbortController();
     const record: AgentRecord = {
@@ -205,7 +217,31 @@ export class AgentManager {
     };
     this.agents.set(id, record);
 
-    const args: SpawnArgs = { pi, ctx, type, prompt, options };
+    const args: SpawnArgs = {
+      pi,
+      ctx,
+      type,
+      prompt,
+      parentContext: parentCapture.promptPrefix,
+      options,
+    };
+    try {
+      pi.events.emit("subagents:context-captured", {
+        version: 1,
+        id,
+        inheritContext,
+        sourceSessionId: parentCapture.sourceSessionId,
+      });
+    } catch (error) {
+      this.agents.delete(id);
+      throw error;
+    }
+
+    // A synchronous event listener can stop the just-created record through
+    // the public RPC before spawn() queues or starts it. Honor that stop rather
+    // than overwriting the terminal state in startAgent().
+    const currentRecord = this.agents.get(id);
+    if (!currentRecord || currentRecord.status === "stopped") return id;
 
     if (occupiesPoolSlot(record) && !options.bypassQueue && this.runningBackground >= this.maxConcurrent) {
       // Queue it — will be started when a running agent completes
@@ -225,11 +261,17 @@ export class AgentManager {
   }
 
   /** Actually start an agent (called immediately or from queue drain). */
-  private startAgent(id: string, record: AgentRecord, { pi, ctx, type, prompt, options }: SpawnArgs) {
-    // Re-validate a caller-supplied cwd: queued spawns can start minutes after
-    // spawn()'s check, and the directory may be gone by then (TOCTOU). Same
-    // curated errors; drainQueue parks a throw on the record as an error.
+  private startAgent(
+    id: string,
+    record: AgentRecord,
+    { pi, ctx, type, prompt, parentContext, options }: SpawnArgs,
+  ) {
+    // Re-validate caller-supplied options: queued spawns can start minutes after
+    // spawn()'s check, and the object or directory may have changed (TOCTOU).
+    // drainQueue records a late failure on the agent.
+    assertNoObsoleteIsolated(options, "Queued AgentManager.spawn options");
     assertValidSpawnCwd(options.cwd);
+    assertValidInheritContext(options.inheritContext);
     // Single resolution point for the caller-supplied cwd — the worktree base
     // repo and both cleanup calls below MUST agree on this value forever.
     const customCwd = options.cwd ?? undefined; // null (RPC "unset") → undefined
@@ -277,8 +319,7 @@ export class AgentManager {
       agentId: id,
       model: options.model,
       maxTurns: options.maxTurns,
-      isolated: options.isolated,
-      inheritContext: options.inheritContext,
+      parentContext,
       thinkingLevel: options.thinkingLevel,
       // Worktree wins for the working dir (the agent must run in the copy —
       // which, with a custom cwd, was created from that target). Config stays

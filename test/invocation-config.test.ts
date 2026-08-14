@@ -13,7 +13,6 @@ function makeConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
     promptMode: "replace",
     inheritContext: false,
     runInBackground: false,
-    isolated: false,
     ...overrides,
   };
 }
@@ -27,7 +26,6 @@ describe("resolveAgentInvocationConfig", () => {
         maxTurns: 42,
         inheritContext: false,
         runInBackground: false,
-        isolated: false,
         isolation: "worktree",
       }),
       {
@@ -36,7 +34,6 @@ describe("resolveAgentInvocationConfig", () => {
         max_turns: 1,
         inherit_context: true,
         run_in_background: true,
-        isolated: true,
         isolation: "worktree",
       },
     );
@@ -47,7 +44,6 @@ describe("resolveAgentInvocationConfig", () => {
     expect(resolved.maxTurns).toBe(42);
     expect(resolved.inheritContext).toBe(false);
     expect(resolved.runInBackground).toBe(false);
-    expect(resolved.isolated).toBe(false);
     expect(resolved.isolation).toBe("worktree");
   });
 
@@ -58,7 +54,6 @@ describe("resolveAgentInvocationConfig", () => {
       max_turns: 3,
       inherit_context: true,
       run_in_background: true,
-      isolated: true,
       isolation: "worktree",
     });
 
@@ -68,27 +63,23 @@ describe("resolveAgentInvocationConfig", () => {
     expect(resolved.maxTurns).toBe(3);
     expect(resolved.inheritContext).toBe(true);
     expect(resolved.runInBackground).toBe(true);
-    expect(resolved.isolated).toBe(true);
     expect(resolved.isolation).toBe("worktree");
   });
 
-  it("lets parent fill in booleans when config leaves them undefined", () => {
+  it("lets params fill booleans when config leaves them undefined", () => {
     const resolved = resolveAgentInvocationConfig(
       makeConfig({
         inheritContext: undefined,
         runInBackground: undefined,
-        isolated: undefined,
       }),
       {
         inherit_context: true,
         run_in_background: true,
-        isolated: true,
       },
     );
 
     expect(resolved.inheritContext).toBe(true);
     expect(resolved.runInBackground).toBe(true);
-    expect(resolved.isolated).toBe(true);
   });
 
   it("defaults booleans to false when neither config nor params set them", () => {
@@ -96,15 +87,22 @@ describe("resolveAgentInvocationConfig", () => {
       makeConfig({
         inheritContext: undefined,
         runInBackground: undefined,
-        isolated: undefined,
       }),
       {},
     );
 
     expect(resolved.inheritContext).toBe(false);
     expect(resolved.runInBackground).toBe(false);
-    expect(resolved.isolated).toBe(false);
   });
+
+  it.each([true, false])(
+    "rejects the obsolete isolated option when set to %s",
+    (isolated) => {
+      expect(() =>
+        resolveAgentInvocationConfig(undefined, { isolated } as never),
+      ).toThrow(/`isolated` option has been removed/);
+    },
+  );
 });
 
 describe("resolveJoinMode", () => {

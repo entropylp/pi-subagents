@@ -83,7 +83,6 @@ vi.mock("../src/agent-types.js", () => ({
     promptMode: "replace",
     inheritContext: false,
     runInBackground: false,
-    isolated: false,
   })),
   getMemoryToolNames: vi.fn(() => []),
   getReadOnlyMemoryToolNames: vi.fn(() => []),
@@ -690,7 +689,7 @@ describe("getAgentConversation", () => {
 
 // ─── tool scoping (issues #47, #125) ─────────────────────────────────────
 // runAgent scopes a subagent's tools in one of two ways:
-//   • Static allowlist (`tools:`) — ONLY for noExtensions/isolated. Nothing can
+//   • Static allowlist (`tools:`) — ONLY for noExtensions. Nothing can
 //     register asynchronously there, so pi-mono's `allowedToolNames` gating both
 //     registration and the initial active set is exactly right.
 //   • Live scoping — whenever extensions load. `tools:` is left unset so pi's
@@ -721,7 +720,6 @@ function makeAgentConfig(overrides: Record<string, unknown> = {}) {
     promptMode: "replace" as const,
     inheritContext: false,
     runInBackground: false,
-    isolated: false,
     ...overrides,
   };
 }
@@ -775,7 +773,7 @@ function mockRegistry(opts: Record<string, any>): string[] {
 /**
  * What the LLM can actually call.
  *
- * Under the static allowlist (`noExtensions`/`isolated`) that is `tools:` verbatim.
+ * Under the static allowlist (`noExtensions`) that is `tools:` verbatim.
  * Otherwise the registry is scoped by `excludeTools` and then narrowed to the ACTIVE
  * set by `installExtensionToolScope` — so the active set is the real answer, and
  * asserting on it means these tests exercise the narrowing rather than a
@@ -844,6 +842,16 @@ describe("agent-runner session persistence", () => {
 });
 
 describe("agent-runner master tool allowlist", () => {
+  it.each([true, false])(
+    "rejects direct runAgent calls with obsolete isolated: %s",
+    async (isolated) => {
+      await expect(
+        runAgent(ctx, "Explore", "go", { pi, isolated } as never),
+      ).rejects.toThrow(/`isolated` option has been removed/);
+      expect(createAgentSession).not.toHaveBeenCalled();
+    },
+  );
+
   it("extensions: true with extension tools — all 7 built-ins plus extension tools land in the allowlist", async () => {
     vi.mocked(getConfig).mockReturnValueOnce(makeConfig({ extensions: true }));
     vi.mocked(getAgentConfig).mockReturnValueOnce(makeAgentConfig({ extensions: true }));
@@ -931,7 +939,7 @@ describe("agent-runner master tool allowlist", () => {
     expect(createAgentSession.mock.calls[0][0].customTools).toEqual([]);
   });
 
-  it("injects scoped nested tools for an opted-in non-isolated agent", async () => {
+  it("injects scoped nested tools for an opted-in agent", async () => {
     vi.mocked(getConfig).mockReturnValueOnce(makeConfig({ extensions: false }));
     vi.mocked(getAgentConfig).mockReturnValueOnce(
       makeAgentConfig({ extensions: false, allowedSubagents: ["scout"] }),
@@ -1005,25 +1013,6 @@ describe("agent-runner master tool allowlist", () => {
     expect(active).not.toContain("get_subagent_result");
     expect(active).not.toContain("steer_subagent");
     expect(active).toContain("ok_ext");
-  });
-
-  it("suppresses nested tools in isolated mode even when opted in", async () => {
-    vi.mocked(getConfig).mockReturnValueOnce(makeConfig({ extensions: false }));
-    vi.mocked(getAgentConfig).mockReturnValueOnce(
-      makeAgentConfig({ extensions: false, allowedSubagents: "all" }),
-    );
-    vi.mocked(getToolNamesForType).mockReturnValueOnce(BUILTINS_7);
-    const { session } = createSession("OK");
-    createAgentSession.mockResolvedValue({ session });
-
-    await runAgent(ctx, "Explore", "go", {
-      pi,
-      isolated: true,
-      nestedRuntime: { manager: {} as any, parentAgentId: "parent", depth: 1 },
-    });
-
-    expect(createNestedSubagentTools).not.toHaveBeenCalled();
-    expect(lastToolsPassed()).not.toContain("Agent");
   });
 
   it("passes the inherited depth cap through to the nested tools", async () => {
@@ -1255,22 +1244,6 @@ describe("agent-runner async extension tool registration", () => {
     ).resolves.toMatchObject({ block: true });
   });
 
-  it("isolated keeps the static allowlist — no live scoping installed", async () => {
-    vi.mocked(getConfig).mockReturnValueOnce(makeConfig({ extensions: false }));
-    vi.mocked(getAgentConfig).mockReturnValueOnce(makeAgentConfig({ extensions: false }));
-    vi.mocked(getToolNamesForType).mockReturnValueOnce(["read"]);
-    withExtensions({ "/ext/foo.ts": ["foo_tool"] });
-    const { session } = createSession("OK");
-    createAgentSession.mockResolvedValue({ session });
-
-    await runAgent(ctx, "Explore", "go", { pi, isolated: true });
-
-    // A hard registry gate is the right boundary here: nothing can register
-    // asynchronously, so there is no active-set narrowing to maintain.
-    expect(createAgentSession.mock.calls[0][0].tools).toEqual(["read"]);
-    expect(session.setActiveToolsByName).not.toHaveBeenCalled();
-    expect(session.agent.beforeToolCall).toBeUndefined();
-  });
 });
 
 // ─── extensions: string[] as a loader-level extension filter ────────────
@@ -1687,19 +1660,6 @@ describe("agent-runner exclude_extensions", () => {
     ]);
   });
 
-  it("isolated: true + exclude — excludes nulled, no warnings", async () => {
-    setupAgent({ extensions: true, excludeExtensions: ["notify"] });
-    withExtensions({ "/ext/notify.ts": ["notify_send"] });
-    const { session } = createSession("OK");
-    createAgentSession.mockResolvedValue({ session });
-    const onToolActivity = vi.fn();
-
-    await runAgent(ctx, "Explore", "go", { pi, onToolActivity, isolated: true });
-
-    expect(lastToolsPassed()).not.toContain("notify_send");
-    expect(extensionErrors(onToolActivity)).toEqual([]);
-  });
-
   it("tools: ext:foo referencing an excluded extension — existing orphan warning fires", async () => {
     setupAgent({
       extensions: true,
@@ -1957,20 +1917,6 @@ describe("agent-runner ext: tool selectors", () => {
         toolName: expect.stringContaining('extension-error:ext:ghost'),
       }),
     );
-  });
-
-  it("isolated: true ignores extSelectors — no extension tools", async () => {
-    setupExtAgent({ extensions: true, builtinToolNames: ["read"], extSelectors: ["ext:foo"] });
-    withExtensions({ "/ext/foo.ts": ["foo_tool"] });
-    const { session } = createSession("OK");
-    createAgentSession.mockResolvedValue({ session });
-
-    await runAgent(ctx, "Explore", "go", { pi, isolated: true });
-
-    const tools = lastToolsPassed();
-    expect(tools).toContain("read");
-    expect(tools).not.toContain("foo_tool");
-    expect(lastLoaderOpts().noExtensions).toBe(true);
   });
 
   it("ext: composes with a path-loaded extension via its canonical name", async () => {

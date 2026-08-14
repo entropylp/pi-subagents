@@ -99,6 +99,71 @@ describe("cross-extension RPC", () => {
       );
     });
 
+    it.each([true, false])(
+      "rejects obsolete isolated: %s options before spawning",
+      async (isolated) => {
+        registerRpcHandlers(deps);
+        const requestId = `req-obsolete-${isolated}`;
+        const reply = vi.fn();
+        events.on(`subagents:rpc:spawn:reply:${requestId}`, reply);
+        events.emit("subagents:rpc:spawn", {
+          requestId,
+          type: "Explore",
+          prompt: "find it",
+          options: { isolated },
+        });
+
+        await vi.waitFor(() => expect(reply).toHaveBeenCalled());
+        expect(reply).toHaveBeenCalledWith({
+          success: false,
+          error: expect.stringContaining("`isolated` option has been removed"),
+        });
+        expect(manager.spawn).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["false", 0, null])(
+      "rejects non-boolean inheritContext value %j before spawning",
+      async (inheritContext) => {
+        registerRpcHandlers(deps);
+        const requestId = `req-invalid-inherit-${String(inheritContext)}`;
+        const reply = vi.fn();
+        events.on(`subagents:rpc:spawn:reply:${requestId}`, reply);
+        events.emit("subagents:rpc:spawn", {
+          requestId,
+          type: "Explore",
+          prompt: "find it",
+          options: { inheritContext },
+        });
+
+        await vi.waitFor(() => expect(reply).toHaveBeenCalled());
+        expect(reply).toHaveBeenCalledWith({
+          success: false,
+          error: expect.stringContaining("inheritContext must be a boolean"),
+        });
+        expect(manager.spawn).not.toHaveBeenCalled();
+      },
+    );
+
+    it("rejects non-object options before spawning", async () => {
+      registerRpcHandlers(deps);
+      const reply = vi.fn();
+      events.on("subagents:rpc:spawn:reply:req-invalid-options", reply);
+      events.emit("subagents:rpc:spawn", {
+        requestId: "req-invalid-options",
+        type: "Explore",
+        prompt: "find it",
+        options: "invalid",
+      });
+
+      await vi.waitFor(() => expect(reply).toHaveBeenCalled());
+      expect(reply).toHaveBeenCalledWith({
+        success: false,
+        error: expect.stringContaining("options must be an object"),
+      });
+      expect(manager.spawn).not.toHaveBeenCalled();
+    });
+
     it("returns error when no active session", async () => {
       ctx = undefined;
       registerRpcHandlers(deps);

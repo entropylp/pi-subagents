@@ -89,6 +89,26 @@ afterEach(() => {
 });
 
 describe("child-safe nested Agent tools", () => {
+  it("omits and rejects the obsolete isolated option before resume or spawn", async () => {
+    const [agent] = tools();
+    expect((agent.parameters as any).properties).not.toHaveProperty("isolated");
+
+    for (const isolated of [true, false]) {
+      await expect(
+        execute(agent, {
+          resume: "existing-child",
+          subagent_type: "scout",
+          description: "obsolete option",
+          prompt: "Continue",
+          isolated,
+        }),
+      ).rejects.toThrow(/`isolated` option has been removed/);
+    }
+    expect(manager.resume).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(spawnAndWait).not.toHaveBeenCalled();
+  });
+
   it("allows any enabled agent when allowed_subagents is omitted", async () => {
     const [agent] = tools();
     const result = await execute(agent, {
@@ -107,6 +127,25 @@ describe("child-safe nested Agent tools", () => {
         configCwd: cwd,
       }),
       expect.any(Function), // onSpawned — attaches the child's transcript
+    );
+  });
+
+  it("forwards the execute-time parent context to the manager", async () => {
+    const [agent] = tools();
+    const executionCwd = join(cwd, "execution-root");
+    const result = await execute(
+      agent,
+      {
+        subagent_type: "scout",
+        description: "forward context",
+        prompt: "Do work",
+      },
+      executionCwd,
+    );
+
+    expect(result.isError).toBe(false);
+    expect(spawnAndWait.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ cwd: executionCwd }),
     );
   });
 

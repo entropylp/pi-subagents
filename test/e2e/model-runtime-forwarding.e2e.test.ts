@@ -1,8 +1,8 @@
 /**
- * isolated-provider.e2e.test.ts — reachability guard for PR #152 (issue #151).
+ * model-runtime-forwarding.e2e.test.ts — parent model-runtime reachability guard.
  *
- * PR #152 fixes isolated subagents dropping extension-registered custom providers
- * on Pi >= 0.80.8 (the `modelRegistry` → `modelRuntime` migration). agent-runner
+ * Subagents must retain extension-registered custom providers on Pi >= 0.80.8
+ * (the `modelRegistry` → `modelRuntime` migration). agent-runner
  * forwards the parent's runtime, read off the ModelRegistry facade as
  * `ctx.modelRegistry.runtime` via `as unknown as { runtime }`.
  *
@@ -52,7 +52,7 @@ afterAll(() => {
   for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-describe.skipIf(!MIGRATED)("PR #152 reach: real ModelRegistry exposes .runtime (Pi >= 0.80.8)", () => {
+describe.skipIf(!MIGRATED)("real ModelRegistry exposes .runtime (Pi >= 0.80.8)", () => {
   it("ctx.modelRegistry.runtime is reachable and IS the runtime it wraps", async () => {
     // A real, configured runtime — as an extension leaves it after registerProvider.
     const dir = mkdtempSync(join(tmpdir(), "iso-prov-"));

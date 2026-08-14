@@ -113,7 +113,6 @@ allowed_subagents: scout, reviewer
 prompt_mode: replace
 inherit_context: true
 run_in_background: true
-isolated: true
 ---
 
 You are a security auditor.`);
@@ -135,9 +134,28 @@ You are a security auditor.`);
     expect(agent.promptMode).toBe("replace");
     expect(agent.inheritContext).toBe(true);
     expect(agent.runInBackground).toBe(true);
-    expect(agent.isolated).toBe(true);
     expect(agent.systemPrompt).toBe("You are a security auditor.");
   });
+
+  it.each([true, false])(
+    "rejects obsolete isolated: %s frontmatter without falling through to an override",
+    (isolated) => {
+      writeWorkspaceAgent("dupe", `---
+description: Earlier definition
+---
+
+Earlier body.`);
+      writeAgent("dupe", `---
+isolated: ${isolated}
+---
+
+Obsolete body.`);
+
+      expect(() => loadCustomAgents(tmpDir)).toThrow(
+        /`isolated` option has been removed/,
+      );
+    },
+  );
 
   it("uses sensible defaults when frontmatter is empty", () => {
     writeAgent("minimal", `---
@@ -163,7 +181,6 @@ Just a prompt.`);
     expect(agent.promptMode).toBe("replace");
     expect(agent.inheritContext).toBeUndefined();
     expect(agent.runInBackground).toBeUndefined();
-    expect(agent.isolated).toBeUndefined();
     expect(agent.systemPrompt).toBe("Just a prompt.");
   });
 

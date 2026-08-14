@@ -10,6 +10,7 @@
  */
 
 import { type ModelRegistry, resolveModel } from "./model-resolver.js";
+import { assertNoObsoleteIsolated } from "./obsolete-options.js";
 
 /** Minimal event bus interface needed by the RPC handlers. */
 export interface EventBus {
@@ -23,7 +24,7 @@ export type RpcReply<T = void> =
   | { success: false; error: string };
 
 /** RPC protocol version — bumped when the envelope or method contracts change. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Minimal AgentManager interface needed by the spawn/stop RPCs. */
 export interface SpawnCapable {
@@ -83,6 +84,14 @@ export function registerRpcHandlers(deps: RpcDeps): RpcHandle {
     events, "subagents:rpc:spawn", ({ type, prompt, options }) => {
       const ctx = getCtx();
       if (!ctx) throw new Error("No active session");
+
+      assertNoObsoleteIsolated(options, "Subagent RPC spawn options");
+      if (options !== undefined && (options === null || typeof options !== "object" || Array.isArray(options))) {
+        throw new Error("Subagent RPC spawn options must be an object when provided");
+      }
+      if (options?.inheritContext !== undefined && typeof options.inheritContext !== "boolean") {
+        throw new Error("Subagent RPC spawn options.inheritContext must be a boolean when provided");
+      }
 
       // Cross-extension RPC callers (e.g. pi-tasks TaskExecute) naturally
       // forward serializable values, so options.model can be a string like

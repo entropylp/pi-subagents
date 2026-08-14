@@ -21,6 +21,7 @@ import { nanoid } from "nanoid";
 import type { AgentManager } from "./agent-manager.js";
 import { resolveSpawnType } from "./agent-types.js";
 import { resolveModel } from "./model-resolver.js";
+import { assertNoObsoleteIsolated } from "./obsolete-options.js";
 import type { ScheduleStore } from "./schedule-store.js";
 import type { IsolationMode, ScheduledSubagent, SubagentType, ThinkingLevel } from "./types.js";
 
@@ -42,7 +43,6 @@ export interface NewJobInput {
   model?: string;
   thinking?: ThinkingLevel;
   max_turns?: number;
-  isolated?: boolean;
   isolation?: IsolationMode;
 }
 
@@ -61,6 +61,9 @@ export class SubagentScheduler {
     this.manager = manager;
     this.store = store;
 
+    for (const rejection of store.listRejected()) {
+      this.emit({ type: "error", jobId: rejection.id, error: rejection.error });
+    }
     for (const job of store.list()) {
       if (job.enabled) this.scheduleJob(job);
     }
@@ -92,6 +95,7 @@ export class SubagentScheduler {
    * format and tags `scheduleType`. Throws on invalid input.
    */
   buildJob(input: NewJobInput): ScheduledSubagent {
+    assertNoObsoleteIsolated(input, "Scheduled job creation");
     const detected = SubagentScheduler.detectSchedule(input.schedule);
     return {
       id: nanoid(10),
@@ -105,7 +109,6 @@ export class SubagentScheduler {
       model: input.model,
       thinking: input.thinking,
       max_turns: input.max_turns,
-      isolated: input.isolated,
       isolation: input.isolation,
       enabled: true,
       createdAt: new Date().toISOString(),
@@ -137,6 +140,7 @@ export class SubagentScheduler {
 
   /** Toggle / mutate a job. Re-arms based on the new `enabled` state. */
   updateJob(id: string, patch: Partial<ScheduledSubagent>): ScheduledSubagent | undefined {
+    assertNoObsoleteIsolated(patch, `Scheduled job ${id} update`);
     const store = this.requireStore();
     const updated = store.update(id, patch);
     if (!updated) return undefined;
@@ -253,7 +257,7 @@ export class SubagentScheduler {
         bypassQueue: true,
         model: resolvedModel,
         maxTurns: job.max_turns,
-        isolated: job.isolated,
+        inheritContext: false,
         thinkingLevel: job.thinking,
         isolation: job.isolation,
       });

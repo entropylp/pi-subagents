@@ -27,6 +27,7 @@ import { resolveAgentInvocationConfig, resolveJoinMode } from "./invocation-conf
 import { type ModelRegistry, resolveModel } from "./model-resolver.js";
 import { checkModelScope, isScopeModelsEnabled, setScopeModelsEnabled } from "./model-scope.js";
 import { getMaxSubagentDepth, setMaxSubagentDepth } from "./nested-tools.js";
+import { assertNoObsoleteIsolated } from "./obsolete-options.js";
 import { createOutputFilePath, getOutputTranscriptDefault, setOutputTranscriptDefault, streamToOutputFile, writeInitialEntry } from "./output-file.js";
 import { SubagentScheduler } from "./schedule.js";
 import { resolveStorePath, ScheduleStore } from "./schedule-store.js";
@@ -481,6 +482,7 @@ export default function (pi: ExtensionAPI) {
   // Process-external callers may supply arbitrary options. Nested ownership and
   // config-root metadata are internal capabilities issued only by scoped tools.
   const spawnTopLevel = (piRef: any, ctxRef: any, type: string, prompt: string, options: any) => {
+    assertNoObsoleteIsolated(options, "Top-level subagent spawn options");
     const safeOptions = { ...(options ?? {}) };
     delete safeOptions.parentAgentId;
     delete safeOptions.depth;
@@ -536,6 +538,9 @@ export default function (pi: ExtensionAPI) {
       if (!sessionId) return;  // sessionId not yet available — try again on next event
       const path = resolveStorePath(ctx.cwd, sessionId);
       const store = new ScheduleStore(path);
+      for (const rejection of store.listRejected()) {
+        console.warn(`[pi-subagents] Rejected scheduled job ${rejection.id}: ${rejection.error}`);
+      }
       scheduler.start(pi, ctx, manager, store);
       pi.events.emit("subagents:scheduler_ready", { sessionId, jobCount: store.list().length });
     } catch (err) {
@@ -575,6 +580,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_before_switch", () => {
+    currentCtx = undefined;
     manager.clearCompleted(true);
     scheduler.stop();
   });
@@ -949,11 +955,6 @@ Terse command-style prompts produce shallow, generic work.
           description: "Optional agent ID to resume from. Continues from previous context.",
         }),
       ),
-      isolated: Type.Optional(
-        Type.Boolean({
-          description: "If true, agent gets no extension/MCP tools — only built-in tools.",
-        }),
-      ),
       inherit_context: Type.Optional(
         Type.Boolean({
           description: "If true, fork parent conversation into the agent. Default: false (fresh context).",
@@ -1067,6 +1068,7 @@ Terse command-style prompts produce shallow, generic work.
     // ---- Execute ----
 
     execute: async (toolCallId, params, signal, onUpdate, ctx) => {
+      assertNoObsoleteIsolated(params, "Agent invocation");
       // Ensure we have UI context for widget rendering
       widget.setUICtx(ctx.ui as UICtx);
 
@@ -1135,7 +1137,6 @@ Terse command-style prompts produce shallow, generic work.
       const thinking = resolvedConfig.thinking;
       const inheritContext = resolvedConfig.inheritContext;
       const runInBackground = resolvedConfig.runInBackground;
-      const isolated = resolvedConfig.isolated;
       const isolation = resolvedConfig.isolation;
       // Whether this spawn writes its .output transcript. Per-agent
       // frontmatter (`output_transcript`) wins; otherwise the project/global
@@ -1161,7 +1162,6 @@ Terse command-style prompts produce shallow, generic work.
         // Explicit value only — the default fallback would just add noise.
         // Normalize so `0` (unlimited) doesn't surface as a misleading "max turns: 0".
         maxTurns: normalizeMaxTurns(resolvedConfig.maxTurns),
-        isolated,
         inheritContext,
         runInBackground,
         isolation,
@@ -1186,8 +1186,8 @@ Terse command-style prompts produce shallow, generic work.
         if (params.resume) {
           return textResult("Cannot combine `schedule` with `resume` — schedules create fresh agents.");
         }
-        if (params.inherit_context) {
-          return textResult("Cannot combine `schedule` with `inherit_context` — there is no parent conversation at fire time.");
+        if (inheritContext) {
+          return textResult("Cannot schedule an agent whose effective `inherit_context` is true — there is no parent conversation at fire time.");
         }
         if (params.run_in_background === false) {
           return textResult("Cannot combine `schedule` with `run_in_background: false` — scheduled jobs always run in background.");
@@ -1207,7 +1207,6 @@ Terse command-style prompts produce shallow, generic work.
             model: params.model as string | undefined,
             thinking: thinking,
             max_turns: effectiveMaxTurns,
-            isolated: isolated,
             isolation: isolation,
           });
           const next = scheduler.getNextRun(job.id);
@@ -1269,7 +1268,6 @@ Terse command-style prompts produce shallow, generic work.
           description: params.description,
           model,
           maxTurns: effectiveMaxTurns,
-          isolated,
           inheritContext,
           thinkingLevel: thinking,
           isBackground: true,
@@ -1393,7 +1391,6 @@ Terse command-style prompts produce shallow, generic work.
           description: params.description,
           model,
           maxTurns: effectiveMaxTurns,
-          isolated,
           inheritContext,
           thinkingLevel: thinking,
           isolation,
@@ -1896,7 +1893,6 @@ Terse command-style prompts produce shallow, generic work.
     if (cfg.inheritContext) fmFields.push("inherit_context: true");
     if (cfg.runInBackground) fmFields.push("run_in_background: true");
     if (cfg.outputTranscript === false) fmFields.push("output_transcript: false");
-    if (cfg.isolated) fmFields.push("isolated: true");
     if (cfg.memory) fmFields.push(`memory: ${cfg.memory}`);
     if (cfg.isolation) fmFields.push(`isolation: ${cfg.isolation}`);
 
@@ -2023,7 +2019,6 @@ disallowed_tools: <comma-separated tool names to block, even if otherwise availa
 inherit_context: <true to fork parent conversation into agent so it sees chat history. Default: false>
 run_in_background: <true to run in background by default. Default: false>
 output_transcript: <false to write no transcript file or path for this agent. Independent of persist_session. Default: true>
-isolated: <true for no extension/MCP tools, only built-in tools. Default: false>
 memory: <"user" (global), "project" (per-project), or "local" (gitignored per-project) for persistent memory. Omit for none>
 isolation: <"worktree" to run in isolated git worktree. Omit for normal>
 ---
@@ -2037,7 +2032,7 @@ Guidelines for choosing settings:
 - Use prompt_mode: append if the agent should keep the default system prompt and add specialization on top
 - Use prompt_mode: replace for fully custom agents with their own personality/instructions
 - Set inherit_context: true if the agent needs to know what was discussed in the parent conversation
-- Set isolated: true if the agent should NOT have access to MCP servers or other extensions
+- Set extensions: false and skills: false when the agent should not load those resources; restrict tools separately with the tools field
 - Set output_transcript: false to skip writing this agent's transcript; this alone doesn't keep the run off disk (persist_session, isolation: worktree commits, and memory still write) — set those too if that's the goal
 - Only include frontmatter fields that differ from defaults — omit fields where the default is fine
 
